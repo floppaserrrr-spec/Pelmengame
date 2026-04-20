@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>PELMEN ULTIMATE: BLUE BOOST</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Arial Black', sans-serif; touch-action: none; }
+        canvas { display: block; margin: auto; background: #050505; }
+        
+        #rotate-warning {
+            position: absolute; inset: 0; background: #000; color: #fbc531;
+            display: none; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 1000; text-align: center;
+        }
+        @media (orientation: portrait) { #rotate-warning { display: flex; } }
+
+        .overlay {
+            position: absolute; inset: 0; 
+            background: radial-gradient(circle, rgba(20,20,20,0.95), #000);
+            display: flex; flex-direction: column; align-items: center; justify-content: center; 
+            z-index: 200; color: white; text-align: center; backdrop-filter: blur(8px);
+        }
+
+        #ui { position: absolute; top: 10px; width: 100%; text-align: center; color: #fbc531; pointer-events: none; z-index: 10; display: none; }
+        #height { font-size: 50px; text-shadow: 0 0 15px #fbc531; }
+
+        .btn-group { display: flex; gap: 15px; margin-top: 20px; }
+        .main-btn { 
+            padding: 15px 40px; font-size: 20px; cursor: pointer; border-radius: 15px; border: none; 
+            background: #fbc531; font-weight: bold; color: #000; box-shadow: 0 0 20px rgba(251, 197, 49, 0.5);
+        }
+        .skin-btn { background: #555; color: white; }
+
+        /* Скины */
+        #skin-menu { display: none; }
+        .skin-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-top: 20px; }
+        .skin-item { 
+            padding: 15px; border: 2px solid #444; border-radius: 10px; cursor: pointer;
+            display: flex; flex-direction: column; align-items: center;
+        }
+        .skin-item.locked { opacity: 0.3; }
+        .skin-item.active { border-color: #fbc531; background: rgba(251, 197, 49, 0.1); }
+
+        /* Управление */
+        .mobile-controls {
+            position: absolute; bottom: 30px; left: 0; width: 100%;
+            display: flex; justify-content: space-between; padding: 0 50px; box-sizing: border-box; z-index: 300;
+            pointer-events: none;
+        }
+        .btn-move {
+            width: 110px; height: 110px; background: rgba(0,0,0,0.5);
+            border: 4px solid #fbc531; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            color: #fbc531; font-size: 45px; user-select: none; pointer-events: auto;
+        }
+        @media (pointer: fine) { .mobile-controls { display: none; } }
+    </style>
+</head>
+<body>
+
+    <div id="rotate-warning"><h2>🔄 ПЕРЕВЕРНИ ТЕЛЕФОН</h2></div>
+
+    <div id="start-menu" class="overlay">
+        <div style="font-size: 80px;">🥟</div>
+        <h1>PELMEN JUMP</h1>
+        <div style="color: #fbc531; margin-bottom: 10px;">РЕКОРД: <span id="best-val">0</span>м</div>
+        <div class="btn-group">
+            <button class="main-btn" onclick="startGame()">ИГРАТЬ</button>
+            <button class="main-btn skin-btn" onclick="toggleSkins(true)">СКИНЫ</button>
+        </div>
+    </div>
+
+    <div id="skin-menu" class="overlay">
+        <h2>СКИНЫ</h2>
+        <div class="skin-list" id="skin-container"></div>
+        <button class="main-btn" style="margin-top: 30px;" onclick="toggleSkins(false)">НАЗАД</button>
+    </div>
+
+    <div id="ui"><div id="height">0</div></div>
+
+    <div class="mobile-controls">
+        <div class="btn-move" id="leftBtn">◀</div>
+        <div class="btn-move" id="rightBtn">▶</div>
+    </div>
+
+    <div id="game-over" class="overlay" style="display: none;">
+        <h1>БУЛЬ-БУЛЬ...</h1>
+        <p id="stat" style="font-size: 24px; color: #fbc531; margin-bottom: 20px;"></p>
+        <button class="main-btn" onclick="location.reload()">ЗАНОВО</button>
+    </div>
+
+    <canvas id="game"></canvas>
+
+<script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const GAME_WIDTH = 1200;
+    const GAME_HEIGHT = 800;
+
+    // ЗВУКИ
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playSnd(f, t, d) {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = t; osc.frequency.setValueAtTime(f, audioCtx.currentTime);
+        g.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        g.gain.linearRampToValueAtTime(0, audioCtx.currentTime + d);
+        osc.connect(g); g.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + d);
+    }
+
+    // СКИНЫ
+    const skins = [
+        { id: '1', name: 'Обычный', em: '🥟', col: '#fff', req: 0 },
+        { id: '2', name: 'Жареный', em: '🍗', col: '#d35400', req: 50 },
+        { id: '3', name: 'Ледяной', em: '🧊', col: '#81ecec', req: 150 },
+        { id: '4', name: 'Золотой', em: '👑', col: '#f1c40f', req: 300 }
+    ];
+    let curSkin = JSON.parse(localStorage.getItem('pSkin')) || skins[0];
+
+    function renderSkins() {
+        const cont = document.getElementById('skin-container');
+        const b = localStorage.getItem('pelmenBest') || 0;
+        cont.innerHTML = '';
+        skins.forEach(s => {
+            const lock = b < s.req;
+            const d = document.createElement('div');
+            d.className = `skin-item ${lock ? 'locked' : ''} ${curSkin.id === s.id ? 'active' : ''}`;
+            d.innerHTML = `<span style="font-size:30px">${s.em}</span><small>${lock ? s.req+'м' : s.name}</small>`;
+            if (!lock) d.onclick = () => { 
+                curSkin = s; localStorage.setItem('pSkin', JSON.stringify(s)); 
+                renderSkins(); playSnd(400, 'sine', 0.1); 
+            };
+            cont.appendChild(d);
+        });
+    }
+
+    function toggleSkins(s) { document.getElementById('skin-menu').style.display = s?'flex':'none'; if(s) renderSkins(); }
+
+    function resize() {
+        const r = GAME_WIDTH / GAME_HEIGHT;
+        if (window.innerWidth / window.innerHeight > r) {
+            canvas.style.height = '100vh'; canvas.style.width = 'auto';
+        } else {
+            canvas.style.width = '100vw'; canvas.style.height = 'auto';
+        }
+        canvas.width = GAME_WIDTH; canvas.height = GAME_HEIGHT;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    let score = 0, best = localStorage.getItem('pelmenBest') || 0;
+    document.getElementById('best-val').innerText = best;
+    let gameActive = false, cameraY = 0, waterLevel = GAME_HEIGHT + 300;
+    let mL = false, mR = false;
+
+    // Звезды на фоне
+    const stars = Array.from({length: 50}, () => ({x: Math.random()*GAME_WIDTH, y: Math.random()*GAME_HEIGHT, s: Math.random()*2+1}));
+
+    const player = { x: GAME_WIDTH / 2, y: GAME_HEIGHT - 150, vx: 0, vy: 0, jump: -18, st: 1 };
+    const platforms = [];
+    // Первая платформа всегда обычная
+    platforms.push({ x: 0, y: GAME_HEIGHT - 40, width: GAME_WIDTH, type: 'normal', active: true });
+
+    function spawn() {
+        const last = platforms[platforms.length - 1];
+        const y = last.y - (135 + Math.random() * 45);
+        const w = 180;
+        let x = Math.max(50, Math.min(GAME_WIDTH - w - 50, last.x + (Math.random() - 0.5) * 600));
+        
+        // Рандомный тип платформы
+        let type = 'normal';
+        let r = Math.random();
+        if (score > 40) { // После 40 метров появляются разные виды
+            if (r > 0.85) type = 'fragile'; // Красная (исчезает)
+            else if (r > 0.7) type = 'ice'; // Синяя (буст)
+        }
+        
+        platforms.push({ x, y, width: w, type: type, active: true });
+    }
+    for (let i = 0; i < 30; i++) spawn();
+
+    function startGame() {
+        document.getElementById('start-menu').style.display = 'none';
+        document.getElementById('ui').style.display = 'block';
+        gameActive = true;
+        animate();
+    }
+
+    // Управление
+    document.getElementById('leftBtn').ontouchstart = (e) => { e.preventDefault(); mL = true; };
+    document.getElementById('leftBtn').ontouchend = () => mL = false;
+    document.getElementById('rightBtn').ontouchstart = (e) => { e.preventDefault(); mR = true; };
+    document.getElementById('rightBtn').ontouchend = () => mR = false;
+
+    window.onkeydown = (e) => { 
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') mL = true;
+        if (e.code === 'ArrowRight' || e.code === 'KeyD') mR = true;
+    };
+    window.onkeyup = (e) => { 
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') mL = false;
+        if (e.code === 'ArrowRight' || e.code === 'KeyD') mR = false;
+    };
+
+    function animate() {
+        if (!gameActive) return;
+        ctx.fillStyle = '#050505';
+        ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+        // Рисуем звезды (фон)
+        ctx.fillStyle = '#444';
+        stars.forEach(s => {
+            ctx.fillRect(s.x, (s.y - cameraY*0.2) % GAME_HEIGHT, s.s, s.s);
+        });
+
+        cameraY += (player.y - GAME_HEIGHT * 0.6 - cameraY) * 0.12;
+        if (score > 0) waterLevel -= (0.8 + score/1000);
+
+        ctx.fillStyle = 'rgba(255, 50, 0, 0.7)';
+        ctx.fillRect(0, waterLevel - cameraY, GAME_WIDTH, 2000);
+
+        ctx.save();
+        ctx.translate(0, -cameraY);
+
+        // Убрана логика льда/скольжения
+        let accel = 2; // Фиксированное ускорение
+        if (mL) player.vx -= accel; if (mR) player.vx += accel;
+        player.vx *= 0.82; // Стандартное трение
+        
+        player.vy += 0.75;
+        player.x += player.vx; player.y += player.vy;
+
+        if (player.x < 0) player.x = GAME_WIDTH;
+        if (player.x > GAME_WIDTH) player.x = 0;
+        player.st += (1 - player.st) * 0.2;
+
+        platforms.forEach(p => {
+            if (player.vy > 0 && player.x + 25 > p.x && player.x - 25 < p.x + p.width && 
+                player.y + 25 > p.y && player.y + 25 < p.y + 25 && p.active) {
+                
+                // Применим буст если это синяя платформа
+                if (p.type === 'ice') {
+                    player.vy = player.jump * 1.6; // Буст-прыжок (синяя)
+                    playSnd(500 + Math.random()*100, 'triangle', 0.2); // Более высокий звук
+                } else {
+                    player.vy = player.jump; // Обычный прыжок (оранжевая, красная)
+                    playSnd(300 + Math.random()*100, 'triangle', 0.2);
+                }
+
+                player.st = 0.4;
+                
+                if (p.type === 'fragile') p.active = false; // Хрупкая исчезает
+                
+                let h = Math.floor(Math.abs(player.y - (GAME_HEIGHT - 150)) / 10);
+                if (h > score) score = h;
+            }
+            
+            if (p.active) {
+                ctx.shadowBlur = 15;
+                if (p.type === 'normal') ctx.fillStyle = ctx.shadowColor = '#ff7f50';
+                if (p.type === 'ice') ctx.fillStyle = ctx.shadowColor = '#00d2ff'; // Синяя
+                if (p.type === 'fragile') ctx.fillStyle = ctx.shadowColor = '#ff4757'; // Красная
+                
+                ctx.beginPath(); ctx.roundRect(p.x, p.y, p.width, 15, 8); ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+        });
+
+        if (platforms[platforms.length-1].y > cameraY - 1000) spawn();
+
+        ctx.save();
+        ctx.translate(player.x, player.y);
+        ctx.scale(2 - player.st, player.st);
+        ctx.font = '60px Arial';
+        ctx.shadowBlur = 20; ctx.shadowColor = curSkin.col;
+        ctx.fillText(curSkin.em, -30, 20);
+        ctx.restore();
+
+        document.getElementById('height').innerText = score;
+
+        if (player.y > waterLevel) {
+            gameActive = false; playSnd(100, 'sawtooth', 0.4);
+            if (score > best) localStorage.setItem('pelmenBest', score);
+            document.getElementById('stat').innerText = `ВЫСОТА: ${score}м`;
+            document.getElementById('game-over').style.display = 'flex';
+        }
+        ctx.restore();
+        requestAnimationFrame(animate);
+    }
+</script>
+</body>
+</html>
